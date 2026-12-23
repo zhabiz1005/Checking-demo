@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>註冊檢錄系統 - 雙軌掃描展示版</title>
+  <!-- 引入 html5-qrcode 支援 QR Code 與一維條碼 -->
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    :root {
+      --primary: #1a73e8;
+      --success: #188038;
+      --warning: #f29900;
+      --danger: #d93025;
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #202124;
+      --muted: #5f6368;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
+    .container { max-width: 600px; margin: 0 auto; }
+    .card { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    h1 { font-size: 1.25rem; margin: 0 0 12px 0; color: var(--primary); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    select, input[type="text"] {
+      width: 100%; padding: 12px; font-size: 1rem; border: 1.5px solid #dadce0; border-radius: 8px;
+    }
+    input[type="text"]:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(26,115,232,0.15); }
+    button {
+      padding: 10px 16px; font-size: 0.95rem; font-weight: 600; border: none; border-radius: 8px; cursor: pointer;
+      transition: transform 0.05s, opacity 0.15s;
+    }
+    button:active { transform: scale(0.97); }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-secondary { background: #e8eaed; color: var(--text); }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-warning { background: var(--warning); color: #fff; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .chip-group { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .chip {
+      padding: 8px 14px; border-radius: 20px; border: 1.5px solid #dadce0; background: #fff; color: var(--text);
+      font-size: 0.9rem; font-weight: 500;
+    }
+    .chip.active { background: #e8f0fe; border-color: var(--primary); color: var(--primary); }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; margin-top: 10px; }
+    .status-box { padding: 12px; border-radius: 8px; margin-top: 10px; display: none; }
+    .status-ok { background: #e6f4ea; color: var(--success); border: 1px solid #ceead6; display: block; }
+    .status-warn { background: #fef7e0; color: #b06000; border: 1px solid #feefc3; display: block; }
+    .status-err { background: #fce8e6; color: var(--danger); border: 1px solid #fad2cf; display: block; }
+    .log-item { font-size: 0.85rem; padding: 8px 0; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; }
+    .badge { padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; }
+    .badge-ok { background: #e6f4ea; color: var(--success); }
+    .badge-warn { background: #fef7e0; color: #b06000; }
+    .badge-pending { background: #f1f3f4; color: var(--muted); }
+    .hint { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <!-- 1. 標題與模式切換 -->
+  <div class="card">
+    <h1>📋 註冊檢錄系統（概念展示版）</h1>
+    <div class="row">
+      <button id="modeStaffBtn" class="btn-primary" onclick="switchView('staff')">同仁檢錄端</button>
+      <button id="modeStudentBtn" class="btn-secondary" onclick="switchView('student')">學生進度查詢</button>
+    </div>
+    <div class="hint">測試學號：<b>114001</b>（王小明）、<b>114002</b>（林小華）、<b>114003</b>（陳大文）</div>
+  </div>
+
+  <!-- 同仁檢錄端 -->
+  <div id="staffView">
+    <!-- 關卡選擇與動態快捷鈕 -->
+    <div class="card">
+      <label for="stationSelect"><strong>1. 目前服務關卡（模擬登入綁定 / 彈性切換）</strong></label>
+      <select id="stationSelect" onchange="onStationChange()" style="margin-top: 8px;">
+        <option value="checkin">第一關：報到與身分核對（預設必過）</option>
+        <option value="docs">第二關：學歷證件查驗（可跳關）</option>
+        <option value="dorm">第三關：領宿舍鑰匙（需先完成報到）</option>
+        <option value="exit">最終關：總檢核與離場確認</option>
+      </select>
+      <div class="hint" id="stationRuleHint"></div>
+
+      <div id="quickActionsArea" style="margin-top: 12px;">
+        <strong style="font-size:0.9rem;">預設標註狀態（掃描後自動寫入，可點選切換）：</strong>
+        <div class="chip-group" id="quickChips"></div>
+      </div>
+    </div>
+
+    <!-- 雙軌掃描區 -->
+    <div class="card">
+      <strong>2. 雙軌掃描（條碼槍 / 手機相機）</strong>
+      <div style="margin-top: 8px;">
+        <input type="text" id="barcodeInput" placeholder="請用條碼槍掃描，或輸入學號按 Enter" autofocus />
+        <div class="hint">筆電接 USB/藍牙條碼槍時，保持游標在此框即可連續刷條碼。</div>
+      </div>
+
+      <div class="row" style="margin-top: 12px;">
+        <button id="startCamBtn" class="btn-primary" onclick="startCamera()">📷 開啟手機相機掃描</button>
+        <button id="stopCamBtn" class="btn-danger" onclick="stopCamera()" style="display:none;">停止相機</button>
+      </div>
+      <div id="reader"></div>
+
+      <!-- 掃描結果提示 -->
+      <div id="resultBox" class="status-box"></div>
+    </div>
+
+    <!-- 即時模擬紀錄 -->
+    <div class="card">
+      <strong>3. 本機模擬檢錄紀錄（正式版將同步至 Google Sheets）</strong>
+      <div id="logList" style="margin-top: 8px;">
+        <div class="hint">尚無掃描紀錄</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 學生端查詢 -->
+  <div id="studentView" style="display:none;">
+    <div class="card">
+      <strong>學生個人註冊進度查詢</strong>
+      <div class="row" style="margin-top: 8px;">
+        <input type="text" id="studentQueryInput" placeholder="輸入學號查詢（例：114001）" />
+        <button class="btn-primary" onclick="queryStudentStatus()">查詢 / 更新最新進度</button>
+      </div>
+      <div id="studentProgress" style="margin-top: 12px;"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ===== 模擬資料庫 =====
+  const students = {
+    "114001": { name: "王小明", checkin: null, docs: null, dorm: null },
+    "114002": { name: "林小華", checkin: "正常報到", docs: null, dorm: null },
+    "114003": { name: "陳大文", checkin: "正常報到", docs: "缺畢業證書", dorm: "已領鑰匙" }
+  };
+
+  const stationConfig = {
+    checkin: {
+      name: "報到與身分核對",
+      rule: "一般自由關卡，無前置限制。",
+      require: null,
+      options: ["正常報到", "照片不符", "資料待確認"]
+    },
+    docs: {
+      name: "學歷證件查驗",
+      rule: "可跳關，隨時可先來查驗。",
+      require: null,
+      options: ["證件齊全", "缺畢業證書", "缺成績單", "已簽切結書"]
+    },
+    dorm: {
+      name: "領宿舍鑰匙",
+      rule: "⚠️ 需先完成【報到與身分核對】。",
+      require: "checkin",
+      options: ["已領鑰匙", "免住宿", "待補住宿費"]
+    },
+    exit: {
+      name: "最終總檢核",
+      rule: "檢查所有必要關卡是否已完成。",
+      require: null,
+      options: []
+    }
+  };
+
+  let currentStation = "checkin";
+  let selectedStatus = "正常報到";
+  let html5QrCode = null;
+
+  // ===== 音效提示（成功嗶一聲、警告低音）=====
+  function playBeep(type = "ok") {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = type === "ok" ? 1046 : 330;
+      osc.type = type === "ok" ? "sine" : "square";
+      gain.gain.value = 0.1;
+      osc.start();
+      osc.stop(ctx.currentTime + (type === "ok" ? 0.12 : 0.25));
+    } catch (e) {}
+  }
+
+  // ===== 切換同仁 / 學生視角 =====
+  function switchView(mode) {
+    document.getElementById("staffView").style.display = mode === "staff" ? "block" : "none";
+    document.getElementById("studentView").style.display = mode === "student" ? "block" : "none";
+    document.getElementById("modeStaffBtn").className = mode === "staff" ? "btn-primary" : "btn-secondary";
+    document.getElementById("modeStudentBtn").className = mode === "student" ? "btn-primary" : "btn-secondary";
+    if (mode === "student") stopCamera();
+  }
+
+  // ===== 關卡切換與動態產生快捷按鈕 =====
+  function onStationChange() {
+    currentStation = document.getElementById("stationSelect").value;
+    const cfg = stationConfig[currentStation];
+    document.getElementById("stationRuleHint").textContent = cfg.rule;
+    const area = document.getElementById("quickActionsArea");
+    const chips = document.getElementById("quickChips");
+    chips.innerHTML = "";
+
+    if (cfg.options.length === 0) {
+      area.style.display = "none";
+      return;
+    }
+    area.style.display = "block";
+    selectedStatus = cfg.options[0];
+    cfg.options.forEach((opt, idx) => {
+      const btn = document.createElement("button");
+      btn.className = "chip" + (idx === 0 ? " active" : "");
+      btn.textContent = opt;
+      btn.onclick = () => {
+        selectedStatus = opt;
+        document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+        btn.classList.add("active");
+      };
+      chips.appendChild(btn);
+    });
+  }
+
+  // ===== 處理條碼 / 學號輸入 =====
+  function handleScan(rawCode) {
+    const code = rawCode.trim();
+    if (!code) return;
+    const box = document.getElementById("resultBox");
+    const student = students[code];
+
+    if (!student) {
+      playBeep("err");
+      box.className = "status-box status-err";
+      box.innerHTML = `❌ 查無學號 <b>${code}</b>，請確認學生證條碼是否正確。`;
+      resetInputFocus();
+      return;
+    }
+
+    const cfg = stationConfig[currentStation];
+
+    // 最終總檢核
+    if (currentStation === "exit") {
+      const missing = [];
+      if (!student.checkin) missing.push("報到與身分核對");
+      if (!student.docs) missing.push("學歷證件查驗");
+      if (!student.dorm) missing.push("領宿舍鑰匙");
+
+      if (missing.length === 0) {
+        playBeep("ok");
+        box.className = "status-box status-ok";
+        box.innerHTML = `✅ <b>${student.name}（${code}）註冊手續全數完成！</b>`;
+      } else {
+        playBeep("err");
+        box.className = "status-box status-warn";
+        box.innerHTML = `⚠️ <b>${student.name}（${code}）尚有缺漏：</b>${missing.join("、")}`;
+      }
+      addLog(code, student.name, "最終總檢核", missing.length === 0 ? "全數完成" : `缺：${missing.join("/")}`);
+      resetInputFocus();
+      return;
+    }
+
+    // 檢查前置必要關卡
+    if (cfg.require && !student[cfg.require]) {
+      playBeep("err");
+      box.className = "status-box status-err";
+      box.innerHTML = `⛔ <b>無法辦理【${cfg.name}】</b><br>${student.name}（${code}）尚未完成【${stationConfig[cfg.require].name}】，請先引導至對應櫃台。`;
+      resetInputFocus();
+      return;
+    }
+
+    // 寫入狀態
+    student[currentStation] = selectedStatus;
+    playBeep("ok");
+    box.className = "status-box status-ok";
+    box.innerHTML = `✅ 已更新：<b>${student.name}（${code}）</b><br>${cfg.name} → <b>${selectedStatus}</b>`;
+    addLog(code, student.name, cfg.name, selectedStatus);
+    resetInputFocus();
+  }
+
+  function resetInputFocus() {
+    const input = document.getElementById("barcodeInput");
+    input.value = "";
+    input.focus();
+  }
+
+  function addLog(code, name, station, status) {
+    const list = document.getElementById("logList");
+    if (list.querySelector(".hint")) list.innerHTML = "";
+    const time = new Date().toLocaleTimeString("zh-TW", { hour12: false });
+    const div = document.createElement("div");
+    div.className = "log-item";
+    div.innerHTML = `<span><b>${code} ${name}</b> · ${station}</span><span class="badge badge-ok">${status} (${time})</span>`;
+    list.prepend(div);
+  }
+
+  // ===== 監聽條碼槍 Enter 鍵 =====
+  document.getElementById("barcodeInput").addEventListener("keydown", function(e) {
+    if (e.key === "Enter") {
+      handleScan(this.value);
+    }
+  });
+
+  // ===== 手機相機掃描（QR Code + 一維條碼）=====
+  function startCamera() {
+    document.getElementById("startCamBtn").style.display = "none";
+    document.getElementById("stopCamBtn").style.display = "inline-block";
+    if (!html5QrCode) {
+      html5QrCode = new Html5Qrcode("reader");
+    }
+    html5QrCode.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 250, height: 140 } },
+      (decodedText) => {
+        handleScan(decodedText);
+        stopCamera(); // 掃描成功自動停止，避免重複觸發
+      },
+      () => {}
+    ).catch(err => {
+      alert("無法開啟相機，請確認是否在 HTTPS 環境並允許相機權限。\n" + err);
+      stopCamera();
+    });
+  }
+
+  function stopCamera() {
+    if (html5QrCode && html5QrCode.isScanning) {
+      html5QrCode.stop().catch(() => {});
+    }
+    document.getElementById("startCamBtn").style.display = "inline-block";
+    document.getElementById("stopCamBtn").style.display = "none";
+  }
+
+  // ===== 學生查詢個人進度 =====
+  function queryStudentStatus() {
+    const code = document.getElementById("studentQueryInput").value.trim();
+    const out = document.getElementById("studentProgress");
+    const s = students[code];
+    if (!s) {
+      out.innerHTML = `<div class="status-box status-err">查無學號 ${code}</div>`;
+      return;
+    }
+    const items = [
+      { label: "第一關：報到與身分核對（1號桌）", val: s.checkin },
+      { label: "第二關：學歷證件查驗（2號桌）", val: s.docs },
+      { label: "第三關：領宿舍鑰匙（3號桌）", val: s.dorm }
+    ];
+    out.innerHTML = `<strong>${s.name}（${code}）的註冊進度：</strong>` + items.map(i => {
+      const badgeClass = i.val ? (i.val.includes("缺") ? "badge-warn" : "badge-ok") : "badge-pending";
+      const text = i.val ? i.val : "尚未辦理";
+      return `<div class="log-item"><span>${i.label}</span><span class="badge ${badgeClass}">${text}</span></div>`;
+    }).join("");
+  }
+
+  // 初始化
+  onStationChange();
+</script>
+</body>
+</html>
